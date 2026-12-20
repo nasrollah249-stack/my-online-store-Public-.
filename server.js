@@ -1,101 +1,27 @@
-const http = require('http');
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
-
-const PORT = Number(process.env.PORT || 3000);
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
-const SESSION_SECRET = process.env.SESSION_SECRET;
-if (!ADMIN_PASSWORD || ADMIN_PASSWORD.length < 12) {
-  console.error('Set ADMIN_PASSWORD to a strong password of at least 12 characters.');
-  process.exit(1);
+const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto');
+const PORT=Number(process.env.PORT||3000), ADMIN_PASSWORD=process.env.ADMIN_PASSWORD, SESSION_SECRET=process.env.SESSION_SECRET;
+if(!ADMIN_PASSWORD||ADMIN_PASSWORD.length<12||!SESSION_SECRET||SESSION_SECRET.length<32){console.error('ADMIN_PASSWORD (12+) and SESSION_SECRET (32+) are required');process.exit(1)}
+const DATA=path.join(__dirname,'data.json'),UPLOAD=path.join(__dirname,'uploads');fs.mkdirSync(UPLOAD,{recursive:true});const sessions=new Map();
+const defaults={name:'سامانهٔ جندی من',products:[],options:[{label:'',price:0},{label:'',price:0},{label:'',price:0}],discounts:{}};
+function read(){try{return {...defaults,...JSON.parse(fs.readFileSync(DATA,'utf8'))}}catch{return {...defaults}}}function write(d){fs.writeFileSync(DATA+'.tmp',JSON.stringify(d,null,2));fs.renameSync(DATA+'.tmp',DATA)}
+function send(res,s,d,h={}){res.writeHead(s,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...h});res.end(JSON.stringify(d))}
+function cookies(req){return Object.fromEntries((req.headers.cookie||'').split(';').map(x=>x.trim().split('=')))}function admin(req){let x=sessions.get(cookies(req).sid);return !!x&&x>Date.now()}
+function body(req,limit=28*1024*1024){return new Promise((ok,no)=>{let a=[],n=0;req.on('data',c=>{n+=c.length;if(n>limit){no(Error('حجم فایل یا درخواست بیش از حد مجاز است.'));req.destroy()}else a.push(c)});req.on('end',()=>{try{ok(JSON.parse(Buffer.concat(a).toString()||'{}'))}catch{no(Error('داده نامعتبر است'))}});req.on('error',no)})}
+function safeName(s){return String(s||'').trim().slice(0,100)}function auth(req,res){if(!admin(req)){send(res,403,{error:'ابتدا به‌عنوان مدیر وارد شوید.'});return false}return true}
+const server=http.createServer(async(req,res)=>{let u=new URL(req.url,'http://localhost');try{
+if(req.method==='GET'&&u.pathname==='/api/store'){let d=read();return send(res,200,{name:d.name,products:d.products,options:d.options,discounts:d.discounts})}
+if(req.method==='POST'&&u.pathname==='/api/login'){let b=await body(req,10000);if(b.password!==ADMIN_PASSWORD)return send(res,401,{error:'رمز عبور نادرست است.'});let id=crypto.randomBytes(32).toString('hex');sessions.set(id,Date.now()+8*3600e3);return send(res,200,{ok:true},{'Set-Cookie':`sid=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${process.env.NODE_ENV==='production'?'; Secure':''}`})}
+if(req.method==='POST'&&u.pathname==='/api/logout'){sessions.delete(cookies(req).sid);return send(res,200,{ok:true},{'Set-Cookie':'sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'})}
+if(u.pathname.startsWith('/api/admin/')){if(!auth(req,res))return;let d=read(),b;
+if(req.method==='POST'&&u.pathname==='/api/admin/store-name'){b=await body(req,10000);let name=safeName(b.name);if(!name)return send(res,400,{error:'نام فروشگاه را وارد کنید.'});d.name=name;write(d);return send(res,200,{ok:true,name})}
+if(req.method==='POST'&&u.pathname==='/api/admin/products'){b=await body(req);let p=b.product||{},id=String(p.id||Date.now());let item={id,name:safeName(p.name),price:Math.max(0,Number(p.price)||0),desc:String(p.desc||'').slice(0,3000),media:String(p.media||''),mediaType:p.mediaType==='video'?'video':'image'};if(!item.name||!item.price)return send(res,400,{error:'نام و قیمت معتبر محصول را وارد کنید.'});let i=d.products.findIndex(x=>String(x.id)===id);if(i<0)d.products.push(item);else d.products[i]=item;write(d);return send(res,200,{ok:true,products:d.products})}
+if(req.method==='DELETE'&&u.pathname.startsWith('/api/admin/products/')){let id=decodeURIComponent(u.pathname.split('/').pop());d.products=d.products.filter(p=>String(p.id)!==id);delete d.discounts[id];write(d);return send(res,200,{ok:true,products:d.products})}
+if(req.method==='POST'&&u.pathname==='/api/admin/options'){b=await body(req,20000);let a=Array.isArray(b.options)?b.options.slice(0,3):[];while(a.length<3)a.push({label:'',price:0});d.options=a.map(x=>({label:safeName(x.label),price:Math.max(0,Number(x.price)||0)}));write(d);return send(res,200,{ok:true,options:d.options})}
+if(req.method==='POST'&&u.pathname==='/api/admin/discount'){b=await body(req,10000);let id=String(b.productId),v=Number(b.percent);if(!Number.isInteger(v)||v<0||v>90)return send(res,400,{error:'درصد تخفیف باید بین صفر تا ۹۰ باشد.'});d.discounts=d.discounts||{};if(!v)delete d.discounts[id];else d.discounts[id]=v;write(d);return send(res,200,{ok:true,discounts:d.discounts})}
+if(req.method==='POST'&&u.pathname==='/api/admin/upload'){b=await body(req);let m=String(b.data||'').match(/^data:(image\/(png|jpeg|webp|gif)|video\/(mp4|webm));base64,([A-Za-z0-9+/=]+)$/);if(!m)return send(res,400,{error:'فرمت مجاز: JPG، PNG، WEBP، GIF، MP4 یا WEBM'});let ext={jpeg:'jpg',png:'png',webp:'webp',gif:'gif',mp4:'mp4',webm:'webm'}[m[2]],name=crypto.randomBytes(16).toString('hex')+'.'+ext;fs.writeFileSync(path.join(UPLOAD,name),Buffer.from(m[3],'base64'));return send(res,200,{ok:true,url:'/uploads/'+name,type:m[1].startsWith('video')?'video':'image'})}
 }
-if (!SESSION_SECRET || SESSION_SECRET.length < 32) {
-  console.error('Set SESSION_SECRET to a random secret of at least 32 characters.');
-  process.exit(1);
-}
-const DATA_FILE = path.join(__dirname, 'data.json');
-const sessions = new Map();
-function readData() {
-  try { return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); }
-  catch { return { name: 'فروشگاه من', options: ['رنگ محصول','روش ارسال','توضیحات سفارش'], discounts: {} }; }
-}
-function writeData(data) {
-  const temp = DATA_FILE + '.tmp';
-  fs.writeFileSync(temp, JSON.stringify(data, null, 2), { mode: 0o600 });
-  fs.renameSync(temp, DATA_FILE);
-}
-function send(res, status, data, headers={}) {
-  res.writeHead(status, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers});
-  res.end(JSON.stringify(data));
-}
-function parseCookies(req) {
-  const out={}; (req.headers.cookie||'').split(';').forEach(part=>{
-    const i=part.indexOf('='); if(i>0) out[part.slice(0,i).trim()]=decodeURIComponent(part.slice(i+1).trim());
-  }); return out;
-}
-function readBody(req) {
-  return new Promise((resolve,reject)=>{
-    let body=''; req.on('data',chunk=>{body+=chunk;if(body.length>10000){reject(new Error('درخواست بیش از حد بزرگ است'));req.destroy();}});
-    req.on('end',()=>{try{resolve(JSON.parse(body||'{}'));}catch{reject(new Error('درخواست نامعتبر است'));}});
-    req.on('error',reject);
-  });
-}
-function isAdmin(req) {
-  const sid=parseCookies(req).sid; const session=sid && sessions.get(sid);
-  return !!(session && session.expires>Date.now());
-}
-function secureEqual(a,b) {
-  const x=Buffer.from(String(a)), y=Buffer.from(String(b));
-  return x.length===y.length && crypto.timingSafeEqual(x,y);
-}
-const server=http.createServer(async(req,res)=>{
-  const url=new URL(req.url,'http://localhost');
-  if(req.method==='GET' && url.pathname==='/api/store'){
-    const d=readData(); return send(res,200,{name:d.name,options:d.options,discounts:d.discounts||{}});
-  }
-  if(req.method==='POST' && url.pathname==='/api/login'){
-    try {
-      const body=await readBody(req);
-      if(!secureEqual(body.password||'',ADMIN_PASSWORD)) return send(res,401,{error:'رمز عبور نادرست است.'});
-      const sid=crypto.randomBytes(32).toString('hex');
-      sessions.set(sid,{expires:Date.now()+8*60*60*1000});
-      return send(res,200,{ok:true},{'Set-Cookie':`sid=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${process.env.NODE_ENV==='production'?'; Secure':''}`});
-    } catch(e){return send(res,400,{error:e.message});}
-  }
-  if(req.method==='POST' && url.pathname==='/api/logout'){
-    const sid=parseCookies(req).sid; if(sid)sessions.delete(sid);
-    return send(res,200,{ok:true},{'Set-Cookie':'sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'});
-  }
-  if(req.method==='POST' && url.pathname==='/api/admin/store-name'){
-    if(!isAdmin(req)) return send(res,403,{error:'دسترسی مدیر لازم است.'});
-    try{
-      const body=await readBody(req); const name=String(body.name||'').trim();
-      if(!name || name.length>60) return send(res,400,{error:'نام باید بین ۱ تا ۶۰ نویسه باشد.'});
-      const d=readData(); d.name=name; writeData(d);
-      return send(res,200,{ok:true,name});
-    }catch(e){return send(res,400,{error:e.message});}
-  }
-
-  if(req.method==='POST' && url.pathname==='/api/admin/discount'){
-    if(!isAdmin(req)) return send(res,403,{error:'دسترسی مدیر لازم است.'});
-    try{
-      const body=await readBody(req);
-      const productId=String(body.productId||'');
-      const percent=Number(body.percent);
-      if(!/^[1-9][0-9]*$/.test(productId) || !Number.isInteger(percent) || percent<0 || percent>90)
-        return send(res,400,{error:'شناسه محصول یا درصد تخفیف نامعتبر است.'});
-      const d=readData(); d.discounts=d.discounts||{};
-      if(percent===0) delete d.discounts[productId];
-      else d.discounts[productId]=percent;
-      writeData(d);
-      return send(res,200,{ok:true,discounts:d.discounts});
-    }catch(e){return send(res,400,{error:e.message});}
-  }
-  if(req.method==='GET' && (url.pathname==='/' || url.pathname==='/index.html')){
-    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin'});
-    return fs.createReadStream(path.join(__dirname,'index.html')).pipe(res);
-  }
-  send(res,404,{error:'یافت نشد'});
-});
-server.listen(PORT,()=>console.log(`Storefront running on port ${PORT}`));
+if(req.method==='GET'&&u.pathname.startsWith('/uploads/')){let f=path.basename(u.pathname),p=path.join(UPLOAD,f);if(!fs.existsSync(p))return send(res,404,{error:'فایل پیدا نشد'});let ext=path.extname(f).slice(1),types={jpg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',mp4:'video/mp4',webm:'video/webm'};res.writeHead(200,{'Content-Type':types[ext]||'application/octet-stream','Cache-Control':'public,max-age=31536000'});return fs.createReadStream(p).pipe(res)}
+if(req.method==='GET'&&(u.pathname==='/'||u.pathname==='/index.html')){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});return fs.createReadStream(path.join(__dirname,'index.html')).pipe(res)}
+if(req.method==='GET'&&u.pathname==='/health')return send(res,200,{ok:true});send(res,404,{error:'یافت نشد'});
+}catch(e){if(!res.headersSent)send(res,400,{error:e.message||'خطای سرور'})}});
+server.listen(PORT,()=>console.log('Storefront running on '+PORT));
