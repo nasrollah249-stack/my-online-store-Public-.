@@ -1,14 +1,22 @@
 services:
   - type: web
-    name: my-online-store
+    name: jandi-man
     runtime: node
     plan: free
     buildCommand: npm install
     startCommand: npm start
-    healthCheckPath: /
+    healthCheckPath: /api/health
     envVars:
+      - key: NODE_VERSION
+        value: 20.19.0
       - key: NODE_ENV
         value: production
+      - key: SUPABASE_STORAGE_BUCKET
+        value: store-media
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
       - key: ADMIN_PASSWORD
         sync: false
       - key: SESSION_SECRET

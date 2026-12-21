@@ -1,8 +1,23 @@
 {
-  "name": "my-online-store",
-  "version": "1.0.0",
+  "name": "jandi-man-store",
+  "version": "2.0.0",
   "private": true,
-  "description": "A small Node.js online store demo",
-  "scripts": { "start": "node server.js" },
-  "engines": { "node": ">=18" }
+  "type": "module",
+  "description": "سامانهٔ جندی من - فروشگاه با پنل مدیریت و ذخیره‌سازی دائمی Supabase",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "check": "node --check server.js",
+    "import:legacy": "node migrate-legacy.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.1",
+    "compression": "^1.8.1",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.1.0",
+    "helmet": "^8.1.0",
+    "multer": "^2.0.2"
+  }
 }
