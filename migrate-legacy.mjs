@@ -16,6 +16,7 @@ if (!url || !key) {
 const raw = JSON.parse(await fs.readFile(file, 'utf8'));
 const root = Array.isArray(raw) ? { products: raw } : raw;
 const products = root.products || root.items || root.store?.products || root.data?.products || [];
+const legacyDiscounts = root.discounts || {};
 if (!Array.isArray(products)) throw new Error('Legacy JSON does not contain a products array.');
 const supabase = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 const { count, error: countError } = await supabase.from('products').select('id', { count: 'exact', head: true });
@@ -33,18 +34,19 @@ const rows = products.map((p, index) => {
   const specs = Array.isArray(p.specifications) ? p.specifications : (p.specifications && typeof p.specifications==='object' ? Object.entries(p.specifications).map(([key,value])=>({key,value})) : []);
   const media = Array.isArray(p.media) ? p.media : [
     ...(Array.isArray(p.images) ? p.images.map(url => ({url,type:'image'})) : []),
-    ...(Array.isArray(p.videos) ? p.videos.map(url => ({url,type:'video'})) : [])
+    ...(Array.isArray(p.videos) ? p.videos.map(url => ({url,type:'video'})) : []),
+    ...(p.videoUrl ? [{url:p.videoUrl,type:'video'}] : [])
   ];
   const cleanMedia = media.map(m=>({url:https(m.url || m.src),type:m.type==='video'?'video':'image',name:text(m.name,120)})).filter(m=>m.url).slice(0,12);
   const idIsUuid = /^[0-9a-f-]{36}$/i.test(String(legacyId));
   const row = {
     ...(idIsUuid ? {id:String(legacyId)} : {}),
     name:text(p.name || p.title,160) || `محصول ${index+1}`,
-    description:text(p.description || p.details,5000),
+    description:text(p.description || p.details || p.desc,5000),
     category:text(p.category,100),
     price:num(p.price ?? p.basePrice,0),
-    discount_percent:Math.min(90,Math.max(0,Math.round(num(p.discount_percent ?? p.discount,0)))),
-    image_url:https(p.image_url || p.image || p.cover),
+    discount_percent:Math.min(90,Math.max(0,Math.round(num(p.discount_percent ?? p.discount ?? legacyDiscounts[String(legacyId)],0)))),
+    image_url:https(p.image_url || p.imageUrl || p.image || p.cover),
     media:cleanMedia,
     options,
     specifications:specs.slice(0,30).map(s=>({key:text(s.key || s.name,80),value:text(String(s.value ?? ''),240)})).filter(s=>s.key&&s.value)
@@ -62,7 +64,7 @@ const settings = root.settings || root.site_settings || {};
 const ad = settings.ad || root.ad || {};
 const settingRow = {
   id:1,
-  store_name:text(settings.store_name || settings.storeName,100) || 'سامانهٔ جندی من',
+  store_name:text(settings.store_name || settings.storeName || root.name,100) || 'سامانهٔ جندی من',
   store_subtitle:text(settings.store_subtitle || settings.subtitle,180),
   promo_text:text(settings.promo_text || settings.promoText,240),
   global_discount_percent:Math.min(90,Math.max(0,Math.round(num(settings.global_discount_percent ?? settings.globalDiscount,0)))),
@@ -76,7 +78,11 @@ const settingRow = {
 const {error:settingsError}=await supabase.from('site_settings').upsert(settingRow);
 if(settingsError) throw settingsError;
 
-const comments = Array.isArray(root.comments) ? root.comments : [];
+const comments = Array.isArray(root.comments) ? [...root.comments] : [];
+for (const p of products) {
+  const legacyId = String(p.id ?? p.product_id ?? products.indexOf(p));
+  for (const review of (Array.isArray(p.reviews) ? p.reviews : [])) comments.push({ ...review, product_id: legacyId, status: review.status || 'approved' });
+}
 let importedComments=0;
 for(const c of comments){
   const oldId=String(c.product_id ?? c.productId ?? '');
