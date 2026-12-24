@@ -33,7 +33,7 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
+app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false, crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(compression());
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: false, limit: '1mb' }));
@@ -262,11 +262,11 @@ app.delete('/api/admin/comments/:id', requireAdmin, asyncRoute(async (req, res) 
 
 app.post('/api/orders', orderLimiter, asyncRoute(async (req, res) => {
   const customerName = cleanText(req.body?.customer_name, 100);
-  const phone = englishDigits(cleanText(req.body?.phone, 30));
+  const phone = englishDigits(cleanText(req.body?.phone, 30)).replace(/[\s()-]/g, '');
   const address = cleanText(req.body?.address, 800);
   const note = cleanText(req.body?.note, 500);
   const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 30) : [];
-  if (!customerName || !/^[-+()\d\s]{7,20}$/.test(phone) || !address || !items.length) return res.status(400).json({ error: 'نام، شماره تماس، نشانی و اقلام سبد خرید را کامل کنید.' });
+  if (!customerName || !/^\+?\d{7,15}$/.test(phone) || !address || !items.length) return res.status(400).json({ error: 'نام، شماره تماس معتبر (۷ تا ۱۵ رقم)، نشانی و اقلام سبد خرید را کامل کنید.' });
   const ids = [...new Set(items.map(item => cleanText(item.product_id, 36)).filter(id => /^[0-9a-f-]{36}$/i.test(id)))];
   const products = await db(supabase.from('products').select('id,name,options,discount_percent').in('id', ids), 'orders:validate-products');
   const settings = await db(supabase.from('site_settings').select('global_discount_percent').eq('id', 1).maybeSingle(), 'orders:settings');
